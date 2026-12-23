@@ -8,7 +8,7 @@ A Medusa v2 plugin that automatically adds free gift items to a customer's cart 
 1. An admin creates an **order gift promotion** that targets a specific order count (e.g., "on a customer's 3rd order")
 2. Each promotion has one or more **gift items** (product variants with quantities)
 3. When a cart is created or updated, call `refreshGiftItems` to evaluate eligibility:
-   - The customer's completed order history is counted (orders with payment status `captured` or `partially_refunded`, plus `authorized` orders paid through a provider in `countAuthorizedPaymentProviders`)
+   - The customer's completed order history is counted (orders with payment status `captured` or `partially_refunded`, plus `authorized` orders paid through a provider in `countAuthorizedPaymentProviders`, minus the ones `isOrderCounted` leaves out)
    - If `completed orders + 1` matches a promotion's target quantity, the gift items are added to the cart for free
    - Gift items are kept in sync: removed when no longer applicable, quantities corrected if changed
 
@@ -106,7 +106,22 @@ await refreshGiftItems(
 )
 ```
 
-### 5. Caching (optional)
+### 5. Leave orders out of the count (optional)
+
+Every completed order counts by default. Pass `isOrderCounted` to leave some out, for example orders of only gift cards, and `orderFields` for the order fields it reads:
+
+```ts
+await refreshGiftItems(
+  {
+    cart: typedCart,
+    orderFields: ["items.is_giftcard"],
+    isOrderCounted: (order) => !order.items.every((item) => item.is_giftcard),
+  },
+  container
+)
+```
+
+### 6. Caching (optional)
 
 With Medusa's [Caching Module](https://docs.medusajs.com/resources/infrastructure-modules/caching) enabled, `refreshGiftItems` reads the promotions from the cache instead of the database. The create, update and delete workflows clear that cache entry, so a change applies on the next cart refresh. The entry also expires after 5 minutes.
 

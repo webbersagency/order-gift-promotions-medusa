@@ -52,6 +52,14 @@ export type RefreshGiftItemsInput = {
    * for providers that never capture in Medusa, such as pay on invoice.
    */
   countAuthorizedPaymentProviders?: string[]
+  /**
+   * Extra order fields to query for `isOrderCounted`.
+   */
+  orderFields?: string[]
+  /**
+   * Whether a completed order counts toward the order quantity. All of them do when left out.
+   */
+  isOrderCounted?: (order: Record<string, any>) => boolean
 }
 
 export const refreshGiftItems = async (
@@ -112,6 +120,7 @@ export const refreshGiftItems = async (
         "currency_code",
         "payment_collections.*",
         "payment_collections.payments.provider_id",
+        ...(data.orderFields ?? []),
       ],
       filters: {
         status: {
@@ -125,6 +134,10 @@ export const refreshGiftItems = async (
       data.countAuthorizedPaymentProviders ?? []
 
     const applicableOrders = orderHistory.filter((o) => {
+      if (data.isOrderCounted && !data.isOrderCounted(o)) {
+        return false
+      }
+
       const paymentStatus = getLastPaymentStatus(o as unknown as OrderDetailDTO)
       if (["captured", "partially_refunded"].includes(paymentStatus)) {
         return true
