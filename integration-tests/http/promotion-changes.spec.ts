@@ -5,6 +5,7 @@ import {
   refreshCartFields,
   RefreshCartProps,
   refreshGiftItems,
+  RefreshGiftItemsInput,
 } from "../../src/utils/refresh-gift-items"
 import {createOrderGiftPromotionWorkflow} from "../../src/workflows/create-order-gift-promotion"
 import {updateOrderGiftPromotionWorkflow} from "../../src/workflows/update-order-gift-promotion"
@@ -16,7 +17,8 @@ jest.setTimeout(120 * 1000)
 
 const refreshAndListGifts = async (
   container: MedusaContainer,
-  cartId: string
+  cartId: string,
+  options: Omit<RefreshGiftItemsInput, "cart"> = {}
 ) => {
   const query = container.resolve(ContainerRegistrationKeys.QUERY)
   const cartModuleService = container.resolve(Modules.CART)
@@ -30,7 +32,7 @@ const refreshAndListGifts = async (
   })
 
   await refreshGiftItems(
-    {cart: cart as unknown as RefreshCartProps},
+    {cart: cart as unknown as RefreshCartProps, ...options},
     container
   )
 
@@ -133,6 +135,67 @@ medusaIntegrationTestRunner({
         })
 
         expect(await refreshAndListGifts(container, cart.id)).toEqual([])
+      })
+    })
+
+    describe("isOrderCounted", () => {
+      it("leaves an order out of the order count", async () => {
+        const container = getContainer()
+        const paymentModuleService = container.resolve(Modules.PAYMENT)
+        const email = "gift-card-buyer@example.com"
+
+        const [product] = await container
+          .resolve(Modules.PRODUCT)
+          .createProducts([
+            {title: "Gifts", variants: [{title: "Booklet", sku: "gift-booklet"}]},
+          ])
+
+        await createOrderGiftPromotionWorkflow(container).run({
+          input: {
+            order_quantity: 1,
+            gift_items: [{variant_id: product.variants[0].id, quantity: 1}],
+          },
+        })
+
+        const order = await container.resolve(Modules.ORDER).createOrders({
+          currency_code: "eur",
+          email,
+          items: [
+            {
+              title: "Gift card",
+              quantity: 1,
+              unit_price: 25,
+              is_giftcard: true,
+            },
+          ],
+        })
+        const collection = await paymentModuleService.createPaymentCollections({
+          currency_code: "eur",
+          amount: 25,
+        })
+        await paymentModuleService.updatePaymentCollections(collection.id, {
+          status: "completed",
+          captured_amount: 25,
+        } as never)
+        await container.resolve(ContainerRegistrationKeys.LINK).create({
+          [Modules.ORDER]: {order_id: order.id},
+          [Modules.PAYMENT]: {payment_collection_id: collection.id},
+        })
+
+        const cart = await container
+          .resolve(Modules.CART)
+          .createCarts({currency_code: "eur", email})
+
+        // By default the paid order counts, so this cart is the second order.
+        expect(await refreshAndListGifts(container, cart.id)).toEqual([])
+
+        expect(
+          await refreshAndListGifts(container, cart.id, {
+            orderFields: ["items.is_giftcard"],
+            isOrderCounted: (o) =>
+              !o.items.every((item: {is_giftcard: boolean}) => item.is_giftcard),
+          })
+        ).toHaveLength(1)
       })
     })
   },
